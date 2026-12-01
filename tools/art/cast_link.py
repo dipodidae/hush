@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Paint the poses of gfx/src/player/LINK.png that the game really draws (block lists = docs/gfx/art_map.md section 8).
 
-Link = the shadow thief: violet hooded cloak, glowing pale-cyan eyes, teal scarf (OBJ row 7, 4bpp indices 1-15; hex digits a-f = 10-15).
-  1 outline  2 cloak dark  3 cloak  4 cloak light / hood highlight  5 violet bright  6 eye glint  7 boots / deep shade
-  8 scarf  9 scarf shade  a hood inner  b violet mid  c violet bright  d deepest (face hollow)  e pale violet  f near white
+Link = the shadow thief (A1 restyle): near-black indigo hooded cloak, a void where the face is with two faint violet glints,
+violet rim light from the upper left, selective hue-tinted outlines (OBJ row 7, 4bpp indices 1-15; hex digits a-f = 10-15; see LINK_PAL).
 Side view is drawn facing RIGHT (left = H flip by the game).  Same pixels for every pose of a facing; only the legs change.
 Run:  .venv/bin/python tools/art/cast_link.py [--preview out.png]
 """
@@ -11,55 +10,57 @@ from __future__ import annotations
 
 import sys
 
-from cast_common import Sheet, hflip, mirror, snap, render_preview
+from cast_common import Sheet, sel_outline, snap
 
-LINK_PAL = [snap(h) for h in ("080818", "382080", "583CB0", "885CE0", "B890F8", "D8F8F8", "181050",
-                              "38D8C8", "188888", "201860", "7050D0", "C0A8F8", "281858", "E0D0F8", "F0F8F8")]
+# A1 restyle: a dark hooded thief that sits at the dark end of the value scale, lit only by a violet rim from the upper left.
+#   1 outline, dark side (indigo-black)   2 deep shade + lit-side outline   3 cloak base   4 cloak light   5 violet rim (highlight)
+#   6 faint eye glint (violet-white)   7 boots   8 sash   9 sash shade   a hood void (near-black: the only true black)
+#   b violet mid  c violet bright  d face hollow  e pale violet  f near white  (b-f: hand of the side slash, spare)
+LINK_PAL = [snap(h) for h in ("0C0818", "1C1438", "2E2458", "463A86", "7A5CC8", "C0A8F8", "140E28",
+                              "4A3488", "2C2060", "0A0814", "5A48A0", "9C80E8", "06040C", "C8B8F8", "E8E0FF")]
 
-HEAD_DOWN = mirror([
-    "......11",
-    "....1133",
-    "...13444",
-    "..134333",
-    "..133ddd",
-    "..13dddd",
-    "..13d66d",
-    "..13dddd",
-    "..13ddd8",
-    "...18888",
-    "...19898",
-    "....1999",
-    "......11",
-])
-HEAD_UP = mirror([
-    "......11",
-    "....1133",
-    "...13444",
-    "..134333",
-    "..133333",
-    "..133333",
-    "..133332",
-    "..133322",
-    "..122222",
-    "...18888",
-    "...19898",
-    "....1999",
-    "......11",
-])
-HEAD_SIDE = [   # facing right
-    "......1111......",
-    "....1133333311..",
-    "...134433333331.",
-    "..13433333ddddd1",
-    "..133333dd66ddd1",
-    "..1333333ddddd1.",
-    "..1333333ddddd1.",
-    "..133333333ddd1.",
-    "..1333388d11111.",
-    "...18888889991..",
-    "...199999911....",
-    "....111111......",
+# Fill pixels only; sel_outline() adds the outline (idx 2 on the lit upper/left edges, idx 1 elsewhere, open on the rim idx 5).
+HEAD_DOWN = [
     "................",
+    "......3333......",
+    "....35544333....",
+    "...3544433332...",
+    "..354443333322..",
+    "..5443aaaaa3322.",
+    "..543aaaaaaa322.",
+    "..43aa6aa6aa322.",
+    "..43aaaaaaaa322.",
+    "..443aaaaaa3222.",
+    "...443333332222.",
+    "....33333332....",
+]
+HEAD_UP = [
+    "................",
+    "......3333......",
+    "....35544333....",
+    "...3544433332...",
+    "..354443333322..",
+    "..544433333322..",
+    "..544333333222..",
+    "..443333333222..",
+    "..443333332222..",
+    "..443333332222..",
+    "...43333322222..",
+    "....33322222....",
+]
+HEAD_SIDE = [   # facing right: hood opening (void + one glint) at the front, hood point droops back
+    "................",
+    "......33333.....",
+    "....355443333...",
+    "...35444333333..",
+    "..3544433333aa..",
+    "..544433333aaaa.",
+    ".2544333333aa6a.",
+    ".2443333333aaaa.",
+    "..443333333aaa..",
+    "..4433333333322.",
+    "...44333333222..",
+    "....333332222...",
 ]
 
 
@@ -68,69 +69,74 @@ def pad16(rows):
     return rows + ["." * 16] * (16 - len(rows))
 
 
+def ol(rows):
+    return sel_outline(pad16(rows), lit="2", dark="1", open_on="5")
+
+
+LEGS_FRONT = {
+    "stand": ["....77....77....", "....77....77...."],
+    "stepL": ["....77....77....", "....77.........."],
+    "stepR": ["....77....77....", "..........77...."],
+    "mid":   ["....77....77....", "................"],
+}
+
+
 def cloak_front(walk: str, tail: bool):
-    """Body facing down / up. walk = stand | stepL | stepR | mid."""
-    t = "8" if tail else "3"
-    t2 = "9" if tail else "3"
-    left = [
-        "...13333",
-        "..133333",
-        ".1333333",
-        f".133433{t}",
-        f".133433{t}",
-        f".133433{t}",
-        f".133333{t}",
-        f".123333{t}",
-        f".123333{t2}",
-        ".1255555",
-        ".1233333",
-        ".1223333",
-        ".1222222",
+    """Body facing down (tail=True: front fold) / up (tail=False). walk = stand | stepL | stepR | mid."""
+    f = "2" if tail else "3"
+    rows = [
+        "................",
+        "................",
+        "................",
+        "....43333332....",
+        "...5443333322...",
+        "..554433333222..",
+        "..544333333222..",
+        f"..54433{f}333222..",
+        f"..44333{f}333222..",
+        "..489888888892..",
+        f"..44333{f}333222..",
+        f"..43333{f}333222..",
+        "...3332222222...",
     ]
-    rows = mirror(left)
-    boots = {
-        "stand": ["...1771..1771...", "...1771..1771...", "...1111..1111..."],
-        "stepL": ["...1771..1771...", "...1771..1111...", "...1111........."],
-        "stepR": ["...1771..1771...", "...1111..1771...", "........1111...."],
-        "mid":   ["...1771..1771...", "...1111..1111...", "................"],
-    }[walk]
-    return pad16(rows + boots)
+    return ol(rows + LEGS_FRONT[walk])
 
 
 def cloak_side(walk: str):
-    """Body facing right: scarf tail flutters back (left), belt at the waist."""
-    top = [
-        "....13333331....",
-        "...1333333331...",
-        "..88333333331...",
-        ".8993334433331..",
-        "..9933343333331.",
-        "...133334333331.",
-        "...133333333331.",
-        "...123333333331.",
-        "...125555555221.",
-        "...122333333221.",
-        "...122222222221.",
+    """Body facing right: rim light on the back (upper left), sash at the waist."""
+    rows = [
+        "................",
+        "................",
+        "................",
+        ".....433332.....",
+        "....54433332....",
+        "...5443333322...",
+        "...5433333322...",
+        "...4433332222...",
+        "...4433332222...",
+        "...4888888892...",
+        "...4433333222...",
+        "...4333333222...",
+        "....33322222....",
     ]
-    top = [r[:16].ljust(16, ".") for r in top]
     legs = {
-        "stand": ["....1771.1771...", "....1771.1771...", "....1111.1111..."],
-        "stepL": ["...1771...1771..", "..1771.....111..", "..1111.........."],
-        "stepR": ["....1771..1771..", "...111....1771..", ".........1111..."],
-        "mid":   ["....1771.1771...", "....1111.1111...", "................"],
+        "stand": [".....77..77.....", ".....77..77....."],
+        "stepL": ["....77....77....", "...77......77..."],
+        "stepR": [".....77..77.....", "....77....77...."],
+        "mid":   [".....77..77.....", "......7777......"],
     }[walk]
-    return pad16(top + legs)
+    return ol(rows + legs)
 
 
 def block_sets():
     """(col,row) -> rows.  Heads: down/up/side; bodies by facing and walk phase."""
     B = {}
     for c in ((2, 0), (0, 10), (6, 0), (8, 0), (0, 40)):
-        B[c] = pad16(HEAD_DOWN)
+        B[c] = ol(HEAD_DOWN)
     for c in ((4, 0), (2, 10), (4, 40)):
-        B[c] = pad16(HEAD_UP)
+        B[c] = ol(HEAD_UP)
     for c in ((0, 0), (6, 20), (8, 20), (2, 40)):
-        B[c] = pad16(HEAD_SIDE)
+        B[c] = ol(HEAD_SIDE)
     # down bodies
     B[(6, 2)] = cloak_front("stand", True)
     for c, ph in (((8, 2), "stepL"), ((10, 2), "mid"), ((10, 36), "stepL"), ((12, 36), "mid"),

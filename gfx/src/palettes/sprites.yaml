@@ -31,7 +31,7 @@ groups:
     decision: redraw
     rom_rows: [$1BD272, $1BD280]
     colours:
-    - ['081018', '284868', '102038', 4888A8, F0A838, D8E8F8, 40C8B8]
+    - ['101830', '304868', '182840', 5880A8, F8B040, D8E8F8, 40C8B8]
     - [E0F8F8, '081018', '101038', '885810', F0D878, F0A838, 90E8E0, 38A898]
   pal_sprite_04:
     decision: redraw

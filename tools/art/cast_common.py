@@ -102,6 +102,36 @@ def outline(rows: list[str], fill: set[str], edge: str = "1", diag: bool = True)
     return ["".join(r) for r in out]
 
 
+def sel_outline(rows: list[str], lit: str, dark: str, open_on: str = "") -> list[str]:
+    """Selective, light-aware 1-px outline (16-bit style, no flat black stroke).
+
+    `rows` hold fill pixels only ('.' = empty). Every empty pixel 4-adjacent to a fill pixel becomes an outline pixel:
+      * `lit`  (the region's shadow tone) when it sits on the upper/left side of the form (light comes from the upper left),
+      * `dark` (a hue-tinted near-black) on the lower/right side and on any pixel touching both sides,
+      * left empty ("open outline") when it is on the lit side and every fill pixel it touches is a highlight in `open_on`.
+    """
+    h, w = len(rows), len(rows[0])
+    out = [list(r) for r in rows]
+    for y in range(h):
+        for x in range(w):
+            if rows[y][x] != ".":
+                continue
+            below = y + 1 < h and rows[y + 1][x] != "."
+            right = x + 1 < w and rows[y][x + 1] != "."
+            above = y > 0 and rows[y - 1][x] != "."
+            left = x > 0 and rows[y][x - 1] != "."
+            if not (below or right or above or left):
+                continue
+            touched = [rows[y + dy][x + dx] for dx, dy, on in ((0, 1, below), (1, 0, right), (0, -1, above), (-1, 0, left)) if on]
+            if (above or left):
+                out[y][x] = dark
+            elif open_on and all(c in open_on for c in touched):
+                continue
+            else:
+                out[y][x] = lit
+    return ["".join(r) for r in out]
+
+
 def render_preview(sheet: Sheet, rect, pal_hex: list[str], zoom: int, bg=(52, 52, 62)) -> Image.Image:
     """Render a rectangle of a sheet with an arbitrary palette (pal_hex[i-1] = colour of index i), on a flat backdrop."""
     x0, y0, w, h = rect

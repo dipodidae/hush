@@ -117,8 +117,8 @@ Hush_SetPalettes:
     LDA.b #$01 : STA.b $15
     RTS
 
-Hush_PalAlert:                           ; outline, body, shade, highlight, lantern, glyph, violet (unused)
-    dw $0C21, $0DD9, $090F, $331E, $2F5F, $6BDF, $79F5
+Hush_PalAlert:                           ; outline, body, shade, highlight, lantern, glyph, violet (unused); outline is a hue-tinted dark brown-amber (A1 restyle: selective outlines, no flat black)
+    dw $0467, $1197, $08CE, $26BE, $439F, $6BDF, $79F5
 Hush_PalInk:                             ; ink cloud: near-black indigo smoke (colours 1-5) with teal-cyan specks (colours 6, 7: $6B6B = 5ED8D0, $77D3 = 9CF0E8; E6)
     dw $0C21, $2043, $1822, $30A5, $4CE9, $6B6B, $77D3
 Hush_Runtime_End:

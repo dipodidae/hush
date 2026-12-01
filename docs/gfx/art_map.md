@@ -265,13 +265,15 @@ Index meaning in game (painted, `tools/art/cast_pal.py`; calm = `sprites.yaml` `
 
 | idx | OBJ row 4 (calm) | OBJ row 6 (alert) | used for |
 |---|---|---|---|
-| 1 | `081018` outline | `080818` | outline |
-| 2 | `284868` dark slate | `C87018` dark amber | helmet, pauldrons, belt, boots |
-| 3 | `102038` deep shade | `784010` brown | visor, trousers, cape, face hollow |
-| 4 | `4888A8` steel blue | `F0C060` light amber | uniform |
-| 5 | `F0A838` **amber** | `F8D058` bright amber | lantern glass, helmet badge, belt buckle |
-| 6 | `D8E8F8` pale | `F8F0D0` | eyes, collar highlight, lantern core |
+| 1 | `101830` dark steel-blue | `381808` dark brown-amber | outline, dark (lower/right) side |
+| 2 | `304868` slate | `B86020` dark amber | brim, pauldrons, boots, shade side of forms |
+| 3 | `182840` deep steel | `703010` brown | visor slot, belt, legs, **and the lit (upper/left) outline** |
+| 4 | `5880A8` steel | `F0A848` amber | helmet dome, tunic |
+| 5 | `F8B040` **amber** | `F8E080` bright amber | lantern glass, helmet badge, belt buckle |
+| 6 | `D8E8F8` pale | `F8F0D0` | upper-left glints, lantern glint (outline left open next to it) |
 | 7 | `40C8B8` teal (**never painted**) | `A878F0` **violet** | forbidden: violet in the alert row |
+
+A1 restyle (2026-12-01): no flat black outline. `cast_common.sel_outline` outlines each block's fill pixels with idx 3 on the lit upper/left edges, idx 1 on the lower/right edges, and leaves the edge open where a highlight (idx 6) is the edge; light from the upper left, 16-bit chibi proportions (14-px helmet, ~22-px figure).
 
 Painting rule that follows: use the same index for "the lantern/the face" and the game recolours the whole guard amber when alert: put the body in indices 2-3, lantern/accents in 5, face in 6.
 Row 6 colours 1-7 are **assembler constants** (`Hush_PalAlert`, `src/hooks/guard_runtime.asm:118`), not yaml (leave them; the painted indices were chosen so they look right: dark slate helmet -> dark amber helmet, steel body -> light amber body). `GFX_BC` has role `danger` (amber idx 5 used, violet idx 7 never used; `gfx_convert.py check` enforces both).
@@ -370,8 +372,8 @@ VRAM tiles 0-4 / 16-20 every frame (`DoNMIUpdates` reads `$0ACC..$0AD6` as offse
 About 226 of the 896 cells are referenced (`tools/art_preview.py LINK --used` marks them); the rest of the sheet is never drawn in the scenes captured. `gfx/src/player/LINK.yaml` `frames:` lists the same blocks with the vanilla `LinkOAM_*` animation indices (`bank_00.asm:3462-4106`). The sword blade and sparkles
 are separate sprites (section 9), not part of LINK.png.
 
-Index colours (OBJ row 7, painted; `gfx/src/palettes/link.yaml` `pal_Palettes_GreenMail`, `tools/art/cast_link.py` `LINK_PAL`): `1 080818 outline, 2 382080 cloak dark, 3 583CB0 cloak, 4 885CE0 cloak light, 5 B890F8 violet bright, 6 D8F8F8 eye glint (pale cyan), 7 181050 boots,
-8 38D8C8 scarf teal, 9 188888 scarf shade, 10 201860 hood inner, 11 7050D0, 12 C0A8F8, 13 281858 face hollow, 14 E0D0F8, 15 F0F8F8`; violet cloak + pale-cyan eyes + teal scarf, **no amber** (role `player`: violet required, amber forbidden).
+Index colours (OBJ row 7, painted; `gfx/src/palettes/link.yaml` `pal_Palettes_GreenMail`, `tools/art/cast_link.py` `LINK_PAL`; A1 restyle 2026-12-01): `1 080818 outline (dark side), 2 181038 deep shade + lit-side outline, 3 282058 cloak, 4 403880 cloak light, 5 7858C8 violet rim, 6 C0A8F8 eye glint, 7 100828 boots,
+8 483088 sash, 9 282060 sash shade, 10 080810 hood void, 11 5848A0, 12 9880E8, 13 000008 face hollow, 14 C8B8F8, 15 E8E0F8` (BGR555-snapped); near-black indigo hooded thief, a void face with two faint violet glints, violet rim light from the upper left, selective outlines (`sel_outline`, lit = 2, dark = 1, open next to the rim), **no amber, no teal** (role `player`: violet required, amber forbidden).
 Painted by `tools/art/cast_link.py` (every block listed in 8.1/8.2 plus the 8x8 hand (12,51)): hooded cloak, glowing eyes, scarf (hanging tail down/up, flying tail in profile), legs per walk phase (stand / step L / step R / mid, alternating in the order of the walk tables), the same body for sword/bow/push poses (the blade and bow are separate sprites). Cells of LINK.png that no scene draws (hurt, dying, swimming, ...) keep the labelled placeholder.
 
 ---
@@ -423,10 +425,10 @@ BG2..BG7  (see section 3.3 / hud / room tiles: not the cast)
 OBJ0      000000 | 080818 403078 181050 6848C8 A880F8 E0F8F8 38E0D0 | (BG row 2 colours 9-15)
 OBJ1 RT   000000 | 080818 181040 100830 282860 483898 8880E0 A878F0 | E0F8F8 080818 403078 181050 6848C8 A880F8 E0F8F8 38E0D0
 OBJ2,3    000000 | 080818 403078 181050 6848C8 A880F8 E0F8F8 38E0D0 | E0F8F8 080818 403078 181050 6848C8 A880F8 E0F8F8 38E0D0
-OBJ4      000000 | 081018 284868 102038 4888A8 F0A838 D8E8F8 40C8B8 | E0F8F8 081018 101038 885810 F0D878 F0A838 90E8E0 38A898
+OBJ4      000000 | 101830 304868 182840 5880A8 F8B040 D8E8F8 40C8B8 | E0F8F8 081018 101038 885810 F0D878 F0A838 90E8E0 38A898
 OBJ5      000000 | (pal_spriteaux_03)                              | 000000 8858E8 D0F8F8 302068 6848C8 A880F8 E0F8F8 38E0D0
-OBJ6 RT   000000 | 080818 C87018 784010 F0C060 F8D058 F8F0D0 A878F0 | (pal_environment_0A)
-OBJ7      000000 | 080818 382080 583CB0 885CE0 B890F8 D8F8F8 181050 | 38D8C8 188888 201860 7050D0 C0A8F8 281858 E0D0F8 F0F8F8
+OBJ6 RT   000000 | 381808 B86020 703010 F0A848 F8E080 F8F0D0 A878F0 | (pal_environment_0A)
+OBJ7      000000 | 080818 181038 282058 403880 7858C8 C0A8F8 100828 | 483088 282060 080810 5848A0 9880E8 000008 C8B8F8 E8E0F8
 ```
 
 Editing rule: a room only loads one group of a family (the ones named above for HUSH). Edit **exactly those groups**; for the room BG family that means `pal_dungeon_00..05`. The CGRAM dump above is room 6 (`pal_dungeon_00`); the other variants differ only in BG rows 2-7.
