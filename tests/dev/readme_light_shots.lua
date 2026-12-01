@@ -5,14 +5,16 @@
 --   r14 (lit, room index 13): four guards light their lanes (r14.yaml:10-16): c and d light the row-4 corridor from both ends,
 --              a lights row 9, b walks col 5; c and d stand in the corridor between the row-3 and row-5 walls, so their sprites
 --              show the depth rule (feet behind the wall below, head over the wall above)                  -> light_lanes.png
--- Every shot waits until the light engine is idle (docs/ram_map.md: light_dirty == 0, every light_tdirty byte 0, worker byte
--- light_job + 8 == $FF = idle, the check of tests/dev/light_latency.lua render_idle() plus "no job"), so the light is complete,
--- and the committed signature of every guard slot equals its live one (light_sigc vs live_sig, as light_latency.lua).
+--   r16 (lit), again: patrol b walks row 5 (r16.yaml:40-46); two shots of b a few frames apart, both with b between two cells
+--              (rendered |dx| 4..12 px, ram_map light_l3car) and the light rendered at that displacement (light_done = 1):
+--              his lantern light moves with him pixel by pixel (design/lighting.md 4.5, revision 5)            -> light_glued_a.png, light_glued_b.png
+-- Every shot waits until the light is complete: light_done == 1 (docs/ram_map.md: no pass / job / pending row, wanted d = rendered d
+-- for all 9 carriers, light_dirty 0) and the committed signature of every guard slot equals its live one (light_sigc vs live_sig).
 -- Frames come from emu.getScreenBuffer after a 40 ms busy wait (the no-stale-frame shot() of tests/dev/readme_shots.lua).
--- Output: $HUSH_OUT = build/test-results/dev_readme_light_shots/{light_cone,light_lanes}.png, SHOT lines on stdout,
--- check/<shot>_guard<slot>.png = 4x crops around each named guard.
+-- Output: docs/screenshots/{light_cone,light_lanes,light_glued_a,light_glued_b}.png (HUSH art only; run `make leakcheck` after),
+-- SHOT lines on stdout, $HUSH_OUT/check/<shot>_guard<slot>.png = 4x crops around each named guard.
 --   .venv/bin/python tools/run_test.py tests/dev/readme_light_shots.lua
--- @timeout 180
+-- @timeout 240
 package.path = os.getenv("HUSH_ROOT") .. "/tests/lib/?.lua;" .. package.path
 local hush = require("hush")
 local bot = require("bot")
@@ -62,11 +64,13 @@ local function sig_ok(s)
   return a[1] == b[1] and a[2] == b[2] and a[3] == b[3]
 end
 local function light_idle()
-  if rl(L.ON) ~= 1 or rl16(L.DIRTY) ~= 0 or rl(L.JOB) ~= 0xFF then return false end
+  if rl(L.ON) ~= 1 or rl(L.DONE) ~= 1 or rl16(L.DIRTY) ~= 0 or rl(L.JOB) ~= 0xFF then return false end
   for i = 0, 111 do if rl(L.TDIRTY + i) ~= 0 then return false end end
   for s = 0, 7 do if not sig_ok(s) then return false end end
   return true
 end
+local function s8(v) return v >= 128 and v - 256 or v end
+local function rdisp(s) return rl(L.CAR + s), s8(rl(L.CAR + 0x10 + s)), s8(rl(L.CAR + 0x20 + s)) end   -- light_l3car cell, dx, dy
 
 local function grid_dump()
   local t = {}
@@ -91,9 +95,10 @@ local function wait_stable(r, cond, hold, max, what)
   local n = 0
   for _ = 1, max do
     hush.wait(1)
-    hush.assert(not caught(), what .. ": caught while waiting")
+    hush.assert(not caught(), "caught while waiting")
     if cond() then n = n + 1; if n >= hold then return end else n = 0 end
   end
+  if type(what) == "function" then what = what() end
   hush.assert(false, what .. ": condition never held for " .. hold .. " frames; " .. status(r) .. "\n" .. grid_dump())
 end
 
@@ -112,7 +117,7 @@ end
 local function be32(v) return string.pack(">I4", v & 0xFFFFFFFF) end
 local function chunk(kind, data) return be32(#data) .. kind .. data .. be32(crc32(kind .. data)) end
 
-local function write_png(name, crop)
+local function write_png(name, crop, dir)
   local buf = emu.getScreenBuffer()
   local Wd = 256
   if #buf // Wd > 240 then Wd = 512 end
@@ -144,7 +149,7 @@ local function write_png(name, crop)
   z[#z + 1] = be32((b << 16) | a)
   local png = "\137PNG\r\n\26\n" .. chunk("IHDR", string.pack(">I4I4I1I1I1I1I1", w, h, 8, 2, 0, 0, 0))
     .. chunk("IDAT", table.concat(z)) .. chunk("IEND", "")
-  local path = string.format("%s/%s.png", hush.OUT, name)
+  local path = string.format("%s/%s.png", dir or hush.OUT, name)
   local f = assert(io.open(path, "wb"))
   f:write(png); f:close()
   local sum = crc32(raw)
@@ -152,16 +157,25 @@ local function write_png(name, crop)
   return sum
 end
 
--- 40 ms busy wait (defeats frame skipping, see readme_shots.lua shot()), one frame, re-check, write that frame.
+-- 40 ms busy wait (defeats frame skipping, see readme_shots.lua shot()), one frame, re-check, write that frame. Guards keep walking
+-- and light_done can drop for a frame (revision 5: their light follows them), so the busy wait + frame + re-check repeats (<= 600
+-- frames) until cond holds on the frame itself. desc: a string or a function evaluated on the written frame.
 local last_sum
-local function shot(name, r, desc, cond, slots)
-  local t0 = os.clock(); while os.clock() - t0 < 0.04 do end
-  hush.wait(1)
-  hush.assert(cond(), name .. ": state changed on the rendered frame; " .. status(r) .. "\n" .. grid_dump())
+local function shot(name, r, desc, cond, slots, tries)
+  local ok = false
+  for _ = 1, tries or 600 do
+    local t0 = os.clock(); while os.clock() - t0 < 0.04 do end
+    hush.wait(1)
+    hush.assert(not caught(), name .. ": caught while waiting for the shot frame")
+    if cond() then ok = true; break end
+  end
+  if not ok and tries then return false end   -- the caller retries
+  hush.assert(ok, name .. ": the condition never held on a rendered frame (600 tries); " .. status(r) .. "\n" .. grid_dump())
+  if type(desc) == "function" then desc = desc() end
   hush.assert(hush.read("game_mode") == 0x07 and hush.read("submodule") == 0, name .. ": not in gameplay")
   hush.assert_eq(bot.peek(0x7EC90F), 0, name .. ": room transition running (hush_trans)")
   hush.assert_eq(hush.read("hush_flash"), 0, name .. ": caught flash running")
-  local sum = write_png(name)
+  local sum = write_png(name, nil, hush.ROOT .. "/docs/screenshots")
   hush.assert(sum ~= last_sum, name .. ": same pixels as the previous shot (a skipped / stale frame)")
   last_sum = sum
   os.execute("mkdir -p '" .. hush.OUT .. "/check'")
@@ -171,11 +185,13 @@ local function shot(name, r, desc, cond, slots)
     write_png("check/" .. name .. "_guard" .. s, { sx - 24, sy - 24, 64, 64, 4 })
   end
   print(string.format("SHOT: %s.png  %s | %s\n%s", name, desc, status(r), grid_dump()))
+  return true
 end
 
 hush.test("readme_light_shots", function()
   L = { COMP = ram("light_comp"), SIGC = ram("light_sigc"), DIRTY = ram("light_dirty"), JOB = ram("light_job") + 8,
-        TDIRTY = ram("light_tdirty"), ON = ram("light_on") }
+        TDIRTY = ram("light_tdirty"), ON = ram("light_on"), DONE = ram("light_done"), CAR = ram("light_l3car"),
+        APASS = ram("light_l3ast"), ADB = ram("light_l3adb"), RDM = ram("light_l3reg") + 8 }
   bot.start_new_game()
 
   ---------------------------------------------------------------- r16: cone through the door
@@ -194,6 +210,76 @@ hush.test("readme_light_shots", function()
   wait_stable(r16, c_cone, 3, 900, "r16 cone")
   shot("light_cone", r16, "r16, guard a's lantern cone down col 7 through the door (7,8), spreading in the south hall", c_cone, { A })
 
+  ---------------------------------------------------------------- r16: b's light glued to him between cells (4.5, rev 5)
+  -- What is in VRAM for b is tracked as in tests/smoke/lighting.lua (item 7): SA-1 exec callbacks at Hush_LightPub (+ .publish /
+  -- .retire, build/hush.sym). TS := b's (cell, rendered dx, dy) at a Hush_LightPub entry with no amber pass, no pending tile row and b
+  -- not marked (light_tiles = his lattice at that d); PS := TS at .publish; SH := PS at .retire (or TS if light_wd = 0); SH := TS at an
+  -- entry with sa1_pubf = light_pubm = light_wd = 0. A shot needs: every guard unaware, b walking (x changed within 4 frames), the
+  -- drawn light (SH) between cells (|dx| 4..12, dy 0) and on b's centre within 2 px, b inside cols 3..12.
+  local sym = {}
+  for line in io.lines(hush.ROOT .. "/build/hush.sym") do
+    local bk, a, nm = line:match("^(%x%x):(%x%x%x%x) (%S+)$")
+    if nm then sym[nm] = tonumber(bk, 16) * 65536 + tonumber(a, 16) end
+  end
+  local WD, PUBM = ram("light_wd"), ram("light_pubm")
+  local TS, PS, SH
+  local function bstate() return { rl(L.CAR + B), s8(rl(L.CAR + 0x10 + B)), s8(rl(L.CAR + 0x20 + B)) } end
+  local function on(name, fn)
+    hush.assert(sym[name] ~= nil, "build/hush.sym has no " .. name)
+    emu.addMemoryCallback(fn, emu.callbackType.exec, sym[name], sym[name], emu.cpuType.sa1, emu.memType.sa1Memory)
+  end
+  on("Hush_LightPub", function()
+    if rl(L.APASS) == 0 and rl(L.ADB) == 0xFF and rl16(L.RDM) & (1 << B) == 0 then TS = bstate() end
+    if hush.peek("sa1_pubf") == 0 and rl16(PUBM) == 0 and rl16(WD) == 0 then SH = TS end
+  end)
+  on("Hush_LightPub_publish", function() PS = TS end)
+  on("Hush_LightPub_retire", function() SH = PS; if rl16(WD) == 0 then SH = TS end end)
+
+  local last_x, last_move, fa, xa, diag = nil, -100, nil, nil, { n = 0, shown = 0, mov = 0, d = 0 }
+  local function b_mid()
+    local x = hush.sprite(B).x
+    if last_x ~= nil and x ~= last_x then last_move = hush.frame() end
+    last_x = x
+    local moving = hush.frame() - last_move <= 4            -- walking (the patrol may not step every frame)
+    local bx = cell_of(r16, B)
+    local mid = false
+    if SH and SH[1] ~= 0xFF then
+      diag.shown = diag.shown + 1
+      local cl, dx, dy = SH[1], SH[2], SH[3]
+      mid = dy == 0 and math.abs(dx) >= 4 and math.abs(dx) <= 12
+        and math.abs((x + 8 - rd16(0xE2)) - (16 * (cl % 16) + 8 + dx)) <= 2   -- the drawn light centre is on b (within 2 px)
+    end
+    diag.n = diag.n + 1
+    if moving then diag.mov = diag.mov + 1 end
+    if mid then diag.d = diag.d + 1 end
+    return mid and moving and aware(A) == 0 and aware(B) == 0 and bx >= 3 and bx <= 12, x
+  end
+  local function desc(tag)
+    return function()
+      local g = hush.sprite(B)
+      local px, py = g.x + 8 - rd16(0xE2), g.y + 8 - rd16(0xE8)
+      return string.format("r16, patrol b mid-walk (%s): centre (%d,%d) px; light in VRAM: cell (%d,%d) displaced (%+d,%+d) = centre (%d,%d): between cells, on him",
+        type(tag) == "function" and tag() or tag, px, py, SH[1] % 16, SH[1] // 16, SH[2], SH[3], 16 * (SH[1] % 16) + 8 + SH[2], 16 * (SH[1] // 16) + 8 + SH[3])
+    end
+  end
+  local c_a = function() local ok, x = b_mid(); if ok then xa = x end; return ok end
+  local c_b = function()
+    local ok, x = b_mid()
+    local df = hush.frame() - fa
+    return ok and df >= 4 and df <= 40 and math.abs(x - xa) >= 4
+  end
+  local done = false
+  for k = 1, 30 do
+    wait_stable(r16, c_a, 1, 1200, function() return string.format("r16 glued a (%d frames: light tracked %d, b walking %d, drawn mid-cell on b %d)", diag.n, diag.shown, diag.mov, diag.d) end)
+    if shot("light_glued_a", r16, desc("a"), c_a, { B }, 5) then
+      fa = hush.frame()
+      if shot("light_glued_b", r16, desc(function() return string.format("b, %d frames after a, moved %+d px", hush.frame() - fa, hush.sprite(B).x - xa) end),
+          c_b, { B }, 40) then done = true; break end
+    end
+    hush.log(string.format("glued attempt %d: %d frames, light tracked %d, b walking %d, drawn mid-cell on b %d", k, diag.n, diag.shown, diag.mov, diag.d))
+  end
+  hush.assert(done, "r16: no a / b pair of b mid-walk within 30 attempts")
+
   ---------------------------------------------------------------- r14: four lit lanes
   local i14, r14 = room("r14")
   hush.assert_eq(i14, 13, "r14 is room index 13 (bot.jump_to_room(13))")
@@ -208,5 +294,5 @@ hush.test("readme_light_shots", function()
   wait_stable(r14, c_lanes, 3, 900, "r14 lanes")
   shot("light_lanes", r14, "r14 (lit), four guards light their lanes; c and d stand in the row-4 corridor between walls", c_lanes,
     { C, D, slot_of(r14, "a"), slot_of(r14, "b") })
-  hush.pass("2 shots")
+  hush.pass("4 shots")
 end)

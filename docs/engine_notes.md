@@ -627,3 +627,33 @@ Replaces sections 12-13 for the room tiles (the object-based draw, the E5 varian
     built from the LUTs) via pre-multiplied padded cell grids `light_pgrid` (`$7F8000`). Jobs clear / commit only the box the old or new light can reach.
   * Budget: `LIGHT_VMAX` 200, NMI uploads <= 6 cell rows. Measured: 0 lag frames (nmi_probe final, all 21 solution replays), worst end of logic line 219 of 225.
     Catch-up (`tests/dev/light_latency.lua`, stale episodes, frames, median / p90 / max): r13 6 / 11 / 13, r19 11 / 19 / 61, final 9 / 28 / 55.
+
+## 16b. L3: glued light on the SA-1 (design/lighting.md rev 5; full log `src/dev/L3_REPORT.md`)
+
+* **Why a coprocessor:** a CPU-only pixel-glued renderer (rev 3, steps A-C) measured 0 lag but guard lights 90-300 frames stale in r14-final
+  (spare time 28-78 lines/frame; a 1 px move dirties 2-4x the tiles of a cell step). Rev 4 (glow-only glued) still missed the catch-up p90 in
+  r12 / final. The human allowed a coprocessor; SA-1 was chosen over Super FX (same 65816 ISA: light.asm ports nearly unchanged; the GSU
+  would need a rewrite and locks the SNES CPU out of ROM while running).
+* **Cartridge** (`src/hooks/sa1_header.asm`): `$FFD5` `$20`->`$23`, `$FFD6` `$02`->`$35`, `$FFD8` `$03`->`$07` (128 KB BW-RAM). `lorom`
+  kept (SA-1 MMC defaults 0,1,2,3 = LoROM order). Checksum fixed by `tools/build.py` after gfx insertion. SNES banks `$70-$7D` are unmapped
+  on SA-1; HUSH never loads or saves a file, all solutions pass.
+* **Boot** (`src/hooks/sa1.asm`): Reset's `JSR InitializeMemoryAndSRAM` -> `Hush_Sa1Boot` (I-RAM / BW-RAM write enable, SA-1 reset vector,
+  release). SA-1: stack `$37FF`, DP `$3000`, mailbox `$00:3000` (command / status / heartbeat).
+* **Memory:** all light state moved from `$7E/$7F` to BW-RAM `$40:xxxx` / `$41:xxxx` (same low addresses for both CPUs). Tests read
+  them as `snesSaveRam`; I-RAM rows as `sa1InternalRam` (`tests/lib/hush.lua`).
+* **Frame flow:** end of the SNES frame: colour math + palette stay on the SNES; guard sprite rows, Link, room, ink, scroll are copied to
+  I-RAM and a command is posted (SNES returns at once). The SA-1 runs jobs, per-guard lattices, the displaced amber pass, the glow and the
+  tile loop until the next post, and publishes finished rows into `light_pub` (`$40:2000`, double buffer, `sa1_pubf/pubt`). The NMI
+  uploads only published rows, one DMA per span, capped by the line counter (`LIGHT_NMIEND` 258).
+* **Contiguous BG1 window** (`src/hooks/bg1_window.asm`, `!LIGHT_WIN0 = 1`): in rooms BG1 scroll = `$0120 - 128`, `$0124 - 144`, so the
+  light window is tilemap tiles 0..31 x 0..27 (VRAM words `$1000-$137F`); shake offsets carried. Other modules get the vanilla scroll.
+* **Animated tiles** (`src/hooks/anim_skip.asm`): the vanilla `$400`-byte NMI upload (slot 7, never drawn by a room) is skipped on room
+  frames with light rows waiting.
+* **Render:** per guard a pair-coded lattice (`P = 8l(i) + l(i+1)`) rebuilt at job end; per dirty guard the old and new displaced boxes are
+  recomputed as max over all guards with `V = LERP_s[LERP8_t[P0] | LERP_t[P1]]` (RAM inner loops, ~27 cycles/point); tiles via the
+  complete corner LUT incl. 4.5 substitutes (`light_l3luta`, ~60 cycles/tile). D = 1.
+* **Not used:** FastROM (header speed byte / MEMSEL change not needed once the work moved to the SA-1).
+* **Measured** (`src/dev/e5_probe.lua`, `sa1_probe.lua`, all 21 rooms): every moving carrier re-rendered the frame after it moves (median
+  0-1, p90 <= 1 frame), mean |wanted - rendered| <= 1.2 px, at the 16 px clamp <= 1.2 %; catch-up per guard within 15/40/90 (worst r12
+  13/25/34, r19 3/7/33); NMI ends by line 257 (vblank 261); SNES end of logic max 207 (was 222); 0 lag frames. `smoke_lighting` rev 5:
+  451 584 tile words, 0 wrong.

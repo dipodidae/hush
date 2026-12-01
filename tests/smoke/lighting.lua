@@ -1,39 +1,46 @@
--- Smoke (L1, design/lighting.md revision 4): lantern light = guard sight.
--- @timeout 900
+-- Smoke (L1, design/lighting.md revision 5): lantern light = guard sight; every light (guards and the glow) glued to its carrier.
+-- @timeout 1200
 -- For every real room, Link walks 24 legs of 10 frames; after each leg he stands still and the test waits (frame by frame) for the
--- engine's "render complete" flag light_done == 1 (ram_map `light_done`: no region, no job, nothing marked, wanted d = rendered d,
--- light_dirty 0). That wait is NOT a liveness bound (section 5 "Catch-up": "all light idle" is not required); it only fails if
--- light_done stays 0 for WAIT_HARD gameplay frames (the light never settles). The max wait is reported per room. On that frame:
+-- engine's "render complete" flag light_done == 1 (ram_map `light_done`: no region, no amber pass, no job, nothing marked, wanted d =
+-- rendered d for all 9 carriers, light_dirty 0). That wait is NOT a liveness bound (section 5 "Catch-up": "all light idle" is not
+-- required); it only fails if light_done stays 0 for WAIT_HARD gameplay frames (the light never settles). Guards keep walking. On that frame:
 --   1. every guard slot's committed light map (GMAP) equals an independent oracle of section 3 computed from the committed signature
 --      (class, facing, cell), the collision map $7F2000 and the ink cloud (shape, range, falloff, cone edge, line of sight, faces)   [5 bullet 1];
 --   2. the composite equals the max over the guards; the player glow follows section 3 (cell 2, orthogonal neighbours 1, floor only);
---   3. AMBER (section 5 "Amber (revision 2 rule)", 4.5 item 4 "Composite"): corners = the undisplaced 4.1 lattice of the composite,
---      Q(v) = floor(v (N-1)/6 + 1/2); a tile with any amber corner > 0 must show light.lut_amber[corners] (up to H/V flip), and its one
---      cell-centre corner must show exactly Q(step) of that cell;
---   4. VIOLET (section 5 "Violet (4.5 rule)", 4.5 items 1-3): l_v = the 4.1/4.3 lattice of the glow map (NV = 3, Qv(v) = floor(v + 1/2):
---      4.1 with the violet maximum 2), displaced by carrier 8's RENDERED (dx, dy) (ram_map `light_l3car` +16 / +32, signed) with the
---      separable rounded lerp of item 3 (outside indices 0); a tile with no amber corner > 0 and any violet corner > 0 must show
---      light.lut_violet[corners] (incl. substitutes); else the empty tile (4.3 "amber wins");
---   5. DISPLACEMENT (section 5 "qa also checks that displacement follows 4.5 item 2"): carrier 8's cell (`light_l3car` +8) = Link's glow
---      cell, which is the cell of Link's centre (x + 8, y + 16) (Hush_LightAura, the point "the engine uses to pick the carrier's cell");
---      rendered dx = q(clamp(px - (16 cx + 8), -16, 16)), dy likewise, q = round toward zero to D = 1 (reported, L3_REPORT.md A3);
+--   3. AMBER (section 5 "Amber: corners = max over guards g of V_g", 4.5 items 1-4): per guard g, l_g = the 4.1 lattice (N = 7) of g's
+--      committed map ALONE (the section 3 oracle map of its committed signature), displaced by g's RENDERED (dx, dy) (ram_map
+--      `light_l3car` +$10 / +$20 + g, signed) with the separable rounded lerp of 4.5 item 3 (outside indices 0); amber corners = the
+--      pointwise max over the guards; a tile with any amber corner > 0 must show light.lut_amber[corners] (incl. the 4.5 item 4
+--      substitutes; up to H/V flip);
+--   4. VIOLET (section 5 "Violet", 4.5 items 1-3): l_v = the 4.1/4.3 lattice of the glow map (NV = 3), displaced by carrier 8's rendered
+--      (dx, dy); a tile with no amber corner > 0 and any violet corner > 0 must show light.lut_violet[corners]; else the empty tile (4.3);
+--   5. DISPLACEMENT (section 5 "qa also checks that each displacement follows 4.5 item 2"), every carrier:
+--      guard g: `light_l3car` + g (cell) = the cell of g's committed signature (`light_sigc`), $FF iff class 0 (no light); rendered
+--      d = q(clamp(centre - (16 cx + 8, 16 cy + 8), -16, 16)), centre = sprite origin + (8, 8) (ram_map light_l3car: the point
+--      Hush_LightSig picks the cell from), q = round toward zero to D = 1 (ram_map light_l3car "D = 1");
+--      glow (carrier 8): cell = Link's glow cell = the cell of Link's centre (x + 8, y + 16); rendered d likewise;
 --   6. the BG1 window in VRAM equals light_tiles (light_dirty = 0 is part of light_done);
---   7. CATCH-UP (section 5 "Catch-up (guard light liveness)", every gameplay frame of the walk, legs and waits): per guard slot, every
---      change of its live signature (class, facing, cell; live_sig) to S opens its own episode for S; it closes on the first frame where
---      the slot's committed signature (`light_sigc`) is S or a signature that appeared after S in that slot's sequence, no job runs for
---      that slot (`light_job` + 8 != slot) and the committed amber is in VRAM: no lattice row (`light_l3lpr`) and no tile row
---      (`light_l3adb`) pending and `light_dirty` bits 0-13 = 0 (all open episodes up to that signature close at once). (The amber
---      pipeline check is global, so it is stricter than "its tiles"; other
---      guards' running jobs, the glow and light_done are NOT required.) Per room: median <= 15, p90 <= 40, max <= 90 frames
---      (nearest rank); an episode still open when the room ends counts with its age if that exceeds 90. Room-entry staleness is not
---      an episode (no signature change); frames outside gameplay (restart / transition) drop open episodes (counted, logged);
+--   7. CATCH-UP PER GUARD (section 5 "Catch-up (guard light liveness)", every gameplay frame of the walk, legs and waits): per guard slot,
+--      every change of its live signature (class, facing, cell; live_sig) to S opens its own episode for S; it closes on the first frame
+--      where the light drawn in VRAM FOR THAT GUARD is S or a signature that appeared after S in that slot's sequence (all open episodes up
+--      to that signature close at once). "Drawn in VRAM for guard g" (SH[g]) is tracked through the engine's pipeline with SA-1 exec
+--      callbacks on build/hush.sym labels (Hush_LightPub, its .retire / .publish; docs/ram_map.md light_wd / light_pubm / sa1_pubf):
+--        TS[g] := sigc(g) at a Hush_LightPub entry where no amber pass runs (light_l3ast +0 = 0), no amber tile row is pending
+--                 (light_l3adb +0 = $FF) and g is not marked (light_l3reg +8 bit g = 0): then light_tiles shows g's committed lattice;
+--        PS := TS at .publish (light_tiles -> light_pub); SH := PS at .retire (that publication is in VRAM), SH := TS there too if
+--        light_wd = 0, and SH := TS at an entry with sa1_pubf = 0, light_pubm = 0, light_wd = 0 (VRAM = light_tiles).
+--      Other guards' jobs, the glow and global light_dirty = 0 are NOT required. Self-check of the tracker (not vacuous): on every
+--      light_done frame SH[g] must equal the committed signature of every slot (everything is in VRAM then).
+--      Per room: median <= 15, p90 <= 40, max <= 90 frames (nearest rank); an episode still open when the room ends counts with its age
+--      if that exceeds 90. Room-entry staleness is not an episode; frames outside gameplay drop open episodes (counted, logged);
 --   8. colour math: BG1 on the sub screen ($1D bit 0), CGWSEL $02, CGADSUB $22; the exported ramp colours are in CGRAM (4.2 "Ramp", 4.3).
 --
 -- ENGINE EXPORT (build/rooms_gen.lua `light`, from tools/autotile.py; Python side: tests/unit/test_light_tiles.py):
 --   light = { n, k, nv, kv, amber_cols = {...}, violet_cols = {...}, tiles = { { tile_id, kind 0/1/2, a, b, c, d }, ... },
 --             lut_amber = { word per ((a*n + b)*n + c)*n + d }, lut_violet = { word per ((a*nv + b)*nv + c)*nv + d } }   (section 5)
 -- RAM (docs/ram_map.md names via hush.ram): light_tiles, light_comp, light_vio, light_gmap, light_dirty, light_sigc, light_job (+8 job
--- slot, +22 Link's glow cell), light_done, light_l3car, all in SA-1 BW-RAM (read via rl / rl16). BG1 tilemap at VRAM word $1000 (2 x 2 screens).
+-- slot, +22 Link's glow cell), light_done, light_l3car, light_l3reg, light_l3ast, light_l3adb, light_wd, light_pubm (SA-1 BW-RAM, rl /
+-- rl16), sa1_pubf (I-RAM, hush.peek). BG1 tilemap at VRAM word $1000 (2 x 2 screens).
 package.path = os.getenv("HUSH_ROOT") .. "/tests/lib/?.lua;" .. package.path
 local hush = require("hush")
 local bot = require("bot")
@@ -57,14 +64,18 @@ local function init_L()
   end
   L = { GMAP = ram("light_gmap"), COMP = ram("light_comp"), VIO = ram("light_vio"), TILES = ram("light_tiles"), ON = ram("light_on"),
         DIRTY = ram("light_dirty"), SIGC = ram("light_sigc"), JOB = ram("light_job") + 8, LCELL = ram("light_job") + 22,
-        DONE = ram("light_done"), LPR = ram("light_l3lpr"), ADB = ram("light_l3adb"),
-        CELL8 = ram("light_l3car") + 8, RDX8 = ram("light_l3car") + 16 + 8, RDY8 = ram("light_l3car") + 32 + 8 }
-        -- light_l3car: 13 arrays x 16 bytes by carrier; [0] cell, [1] rendered dx, [2] rendered dy (ram_map row); carrier 8 = the glow
+        DONE = ram("light_done"), ADB = ram("light_l3adb"), APASS = ram("light_l3ast"), RDM = ram("light_l3reg") + 8,
+        WD = ram("light_wd"), PUBM = ram("light_pubm"),
+        CAR = ram("light_l3car") }
+        -- light_l3car: 13 arrays x 16 bytes by carrier c (0-7 = guard slot c, 8 = the glow): +c cell, +$10 + c rendered dx, +$20 + c dy
+  L.CELL8, L.RDX8, L.RDY8 = L.CAR + 8, L.CAR + 0x10 + 8, L.CAR + 0x20 + 8
+  hush.assert(hush.ram.sa1_pubf ~= nil, "docs/ram_map.md has no row sa1_pubf")
 end
 local WAIT_HARD = 1200 -- light_done must become 1 within this many still gameplay frames (only "the light never settles" fails)
 local CU_MED, CU_P90, CU_MAX = 15, 40, 90   -- design/lighting.md section 5 "Catch-up": per room median / p90 / max, frames
-local D = 1            -- 4.5 item 2 quantization step reported by the engine (src/dev/L3_REPORT.md A3: "D = 1")
+local D = 1            -- 4.5 item 2 quantization step reported by the engine (docs/ram_map.md light_l3car: "D = 1")
 local function s8(v) return v >= 128 and v - 256 or v end
+local function car(c) return rl(L.CAR + c), s8(rl(L.CAR + 0x10 + c)), s8(rl(L.CAR + 0x20 + c)) end   -- cell, rendered dx, dy
 local STEPS = { [5] = { 6, 6, 5, 4, 3, 2, 1 }, [8] = { 6, 6, 6, 5, 5, 4, 3, 3, 2, 1 } }   -- design/lighting.md section 3, index d + 1 (d = R + 1: the fringe)
 
 local function step(cls, R, d, edge)
@@ -147,19 +158,49 @@ end
 local function sigc(s) return { rl(L.SIGC + 4 * s), rl(L.SIGC + 4 * s + 1), rl16(L.SIGC + 4 * s + 2) } end
 local function same(a, b) return a[1] == b[1] and a[2] == b[2] and a[3] == b[3] end
 
+-- 7. per-guard "drawn in VRAM" tracker (header item 7). SA-1 exec callbacks at build/hush.sym labels; TS / PS / SH[g] = signature tables.
+local TR = { TS = {}, PS = {}, SH = {}, n_entry = 0, n_ts = 0, n_pub = 0, n_ret = 0, n_sh = 0 }
+local function tr_reset() TR.TS, TR.PS, TR.SH = {}, {}, {} end
+local function copy8(t) local o = {}; for g = 0, 7 do o[g] = t[g] end; return o end
+local function tr_install()
+  local sym = {}
+  local f = io.open(os.getenv("HUSH_ROOT") .. "/build/hush.sym", "r")
+  hush.assert(f ~= nil, "build/hush.sym missing (make build)")
+  for line in f:lines() do
+    local b, a, nm = line:match("^(%x%x):(%x%x%x%x) (%S+)$")
+    if nm then sym[nm] = tonumber(b, 16) * 65536 + tonumber(a, 16) end
+  end
+  f:close()
+  local function on(name, fn)
+    local a = sym[name]
+    hush.assert(a ~= nil, "build/hush.sym has no " .. name .. " (src/hooks/light.asm Hush_LightPub labels)")
+    emu.addMemoryCallback(fn, emu.callbackType.exec, a, a, emu.cpuType.sa1, emu.memType.sa1Memory)
+  end
+  on("Hush_LightPub", function()
+    TR.n_entry = TR.n_entry + 1
+    if rl(L.APASS) == 0 and rl(L.ADB) == 0xFF then                      -- light_tiles = the tiles of CA, CA = max over the included lattices
+      local rdm = rl16(L.RDM)
+      for g = 0, 7 do if rdm & (1 << g) == 0 then TR.TS[g] = sigc(g) end end   -- g's committed lattice is included
+      TR.n_ts = TR.n_ts + 1
+    end
+    if hush.peek("sa1_pubf") == 0 and rl16(L.PUBM) == 0 and rl16(L.WD) == 0 then TR.SH = copy8(TR.TS); TR.n_sh = TR.n_sh + 1 end
+  end)
+  on("Hush_LightPub_publish", function() TR.PS = copy8(TR.TS); TR.n_pub = TR.n_pub + 1 end)
+  on("Hush_LightPub_retire", function()
+    TR.SH = copy8(TR.PS); TR.n_ret = TR.n_ret + 1
+    if rl16(L.WD) == 0 then TR.SH = copy8(TR.TS) end                      -- nothing changed since that publication: VRAM = light_tiles
+  end)
+end
+
 -- 7. catch-up tracker (section 5 "Catch-up": an episode for signature S runs from the frame the guard's signature changes to S to the
 -- first frame the light drawn in VRAM for that guard is S "or any later signature of that guard"). Per slot, cu.open[s] is the ordered
--- list of open episodes { t0, sig }, one per signature change (oldest first). On a frame where the slot's committed signature is drawn
--- (committed, no job for the slot, amber pipeline idle), find the LATEST open episode k whose sig equals it: the drawn light is S_k,
--- which is S_k itself for episode k and a later signature for every episode before k, so episodes 1..k close (a repeated signature
--- matches its latest occurrence: the drawn light is then correct for that later change). new_cu() per room, cu_tick(cu) every frame.
+-- list of open episodes { t0, sig }, one per signature change (oldest first). On every frame, find the LATEST open episode k whose sig
+-- equals SH[s] (the guard's light in VRAM): the drawn light is S_k, which is S_k itself for episode k and a later signature for every
+-- episode before k, so episodes 1..k close. new_cu() per room, cu_tick(cu) every frame.
 local function new_cu()
   local cu = { open = {}, last = {}, epi = {}, drops = 0, frames = 0 }
   for s = 0, 7 do cu.last[s] = { -1, -1, -1 }; cu.open[s] = {} end
   return cu
-end
-local function amber_shown()
-  return rl(L.LPR) == 0xFF and rl(L.ADB) == 0xFF and (rl16(L.DIRTY) & 0x3FFF) == 0
 end
 local function cu_tick(cu)
   if rd(0x10) ~= 7 or rd(0x11) ~= 0 or rl(L.ON) ~= 1 then
@@ -167,7 +208,7 @@ local function cu_tick(cu)
     return
   end
   cu.frames = cu.frames + 1
-  local now, shown, job = hush.frame(), amber_shown(), rl(L.JOB)
+  local now = hush.frame()
   for s = 0, 7 do
     local lv = live_sig(s)
     local list = cu.open[s]
@@ -177,23 +218,23 @@ local function cu_tick(cu)
       end
       cu.last[s] = lv
     end
-    if #list > 0 and job ~= s then
-      local sc = sigc(s)
-      local k = 0
-      for i = #list, 1, -1 do if same(sc, list[i].sig) then k = i; break end end
+    if #list > 0 then
+      local sc = sigc(s)                         -- informational: first frame committed (S or later), maybe not yet shown
+      for i = #list, 1, -1 do if same(sc, list[i].sig) then for k = 1, i do list[k].tc = list[k].tc or now end; break end end
+      local sh, k = TR.SH[s], 0
+      if sh then for i = #list, 1, -1 do if same(sh, list[i].sig) then k = i; break end end end
       if k > 0 then
-        for i = 1, k do if not list[i].tc then list[i].tc = now end end   -- informational: committed (S or later), maybe not yet shown
-        if shown then
-          for i = 1, k do
-            local o = list[i]
-            cu.epi[#cu.epi + 1] = now - o.t0
+        for i = 1, k do
+          local o = list[i]
+          cu.epi[#cu.epi + 1] = now - o.t0
+          if o.tc then
             cu.cmax = math.max(cu.cmax or 0, o.tc - o.t0)
             cu.smax = math.max(cu.smax or 0, now - o.tc)
           end
-          local rest = {}
-          for i = k + 1, #list do rest[#rest + 1] = list[i] end
-          cu.open[s] = rest
         end
+        local rest = {}
+        for i = k + 1, #list do rest[#rest + 1] = list[i] end
+        cu.open[s] = rest
       end
     end
   end
@@ -325,7 +366,7 @@ local function check_ramp(id, lt)
   end
 end
 
-hush.test("lighting: lantern light = guard sight (design/lighting.md rev 4)", function()
+hush.test("lighting: lantern light = guard sight (design/lighting.md rev 5)", function()
   local m = bot.rooms()
   init_L()
   hush.assert(LM == hush.BWRAM, "light rows must be SA-1 BW-RAM ($40:/$41:, design/pillars.md Platform, docs/ram_map.md HUSH lighting)")
@@ -335,17 +376,22 @@ hush.test("lighting: lantern light = guard sight (design/lighting.md rev 4)", fu
   hush.assert_eq(#lt.lut_amber, lt.n * lt.n * lt.n * lt.n, "lut_amber size n^4")
   hush.assert_eq(#lt.lut_violet, lt.nv * lt.nv * lt.nv * lt.nv, "lut_violet size nv^4")
   local ttab, n_amber, n_violet = tile_table(lt), lt.n, lt.nv
+  tr_install()
   bot.start_new_game()
   local checks, cells, lit_cells, vram_checks, ink_checks = 0, 0, 0, 0, 0
   local inked = false
   local moves = { { "left" }, { "up" }, { "right" }, { "down" } }
-  local smooth = { tiles = 0, amber = 0, violet = 0, grad = 0, vsub = 0, vdisp = 0, bad = 0, msgs = {} }
+  local smooth = { tiles = 0, amber = 0, violet = 0, grad = 0, vsub = 0, vdisp = 0, asub = 0, adisp = 0, bad = 0, msgs = {} }
   local disp = { n = 0, nz = 0, clamp = 0, maxabs = 0 }
+  local gdisp = { n = 0, nz = 0, clamp = 0, maxabs = 0, bad = 0, msgs = {} }
+  local trk = { checks = 0, bad = 0, msgs = {} }   -- 7. tracker self-check on light_done frames
   local waits = { max = 0, maxroom = "-", n = 0, sum = 0, per = {} }
   local cu_rows, cu_bad, cu_total = {}, {}, 0  -- 7. catch-up: per-room "id med/p90/max (n)", violations, episode count
   for ri = 1, m.count do
     local r = m.rooms[ri]
+    tr_reset()
     bot.jump_to_room(ri - 1)
+    tr_reset()                                 -- nothing of the previous room counts as drawn
     local cu = new_cu()
     local function tick(buttons, n)          -- n frames (buttons held), the catch-up tracker sampled after each
       for _ = 1, n do hush.hold(buttons, 1); cu_tick(cu) end
@@ -391,10 +437,11 @@ hush.test("lighting: lantern light = guard sight (design/lighting.md rev 4)", fu
         local solid, ink = world()
         if next(ink) then ink_checks = ink_checks + 1 end
         local R = rd16(0xC906) >= 128 and 8 or 5
-        local comp = {}
+        local comp, gmaps = {}, {}
         for i = 0, 223 do comp[i] = 0 end
         for s = 0, 7 do
           local sg = sigc(s)
+          local gm = {}
           if sg[1] ~= 0xFF then
             local exp = oracle(sg, solid, ink, R)
             for i = 0, 223 do
@@ -403,10 +450,24 @@ hush.test("lighting: lantern light = guard sight (design/lighting.md rev 4)", fu
                 hush.fail(string.format("%s t=%d slot %d sig (%d,%d,%d) cell (%d,%d): light %d, rules say %d", r.id, t, s, sg[1], sg[2], sg[3], i % 16, i // 16, got, exp[i]))
               end
               if got > comp[i] then comp[i] = got end
+              gm[i] = exp[i]
               cells = cells + 1
             end
           else
-            for i = 0, 223 do local got = rl(L.GMAP + s * 224 + i); if got > comp[i] then comp[i] = got end end
+            for i = 0, 223 do local got = rl(L.GMAP + s * 224 + i); gm[i] = got; if got > comp[i] then comp[i] = got end end
+          end
+          gmaps[s] = gm
+        end
+        -- 7. tracker self-check: everything is in VRAM on a light_done frame, so the drawn signature of every slot = its committed one
+        trk.checks = trk.checks + 1
+        for s = 0, 7 do
+          local sh, sg = TR.SH[s], sigc(s)
+          if not (sh and same(sh, sg)) then
+            trk.bad = trk.bad + 1
+            if #trk.msgs < 6 then
+              trk.msgs[#trk.msgs + 1] = string.format("%s t=%d slot %d: tracked drawn sig %s, committed (%d,%d,%d)", r.id, t, s,
+                sh and string.format("(%d,%d,%d)", sh[1], sh[2], sh[3]) or "none", sg[1], sg[2], sg[3])
+            end
           end
         end
         -- 2. composite + glow
@@ -444,8 +505,46 @@ hush.test("lighting: lantern light = guard sight (design/lighting.md rev 4)", fu
         else
           rdx, rdy = 0, 0                     -- no glow lattice: the violet lattice is all 0 anyway
         end
-        -- 3 + 4. every 8x8 tile word vs the LUT oracle: amber undisplaced (rev 2 rule), violet displaced by the rendered d (4.5)
-        local amb = lattice(comp, 6, n_amber)
+        -- 5. displacement of every guard carrier (4.5 item 2; ram_map light_l3car: cell = the committed signature's cell, centre =
+        -- sprite origin + (8, 8)) and 3. its displaced lattice V_g (4.5 items 1, 3); amber = max over the guards (4.5 item 4)
+        local amb = {}
+        for p = 0, 33 * 29 - 1 do amb[p] = 0 end
+        local any_gd = false
+        for g = 0, 7 do
+          local cl, gdx, gdy = car(g)
+          local sg = sigc(g)
+          local lit = false
+          for i = 0, 223 do if gmaps[g][i] > 0 then lit = true; break end end
+          local function gbad(msg)
+            gdisp.bad = gdisp.bad + 1
+            if #gdisp.msgs < 8 then gdisp.msgs[#gdisp.msgs + 1] = string.format("%s t=%d guard slot %d: %s", r.id, t, g, msg) end
+          end
+          if sg[1] >= 1 and sg[1] <= 3 then
+            local cx, cy = (sg[3] % 32) - 8, (sg[3] // 32) - 8
+            if cl ~= cy * 16 + cx then
+              gbad(string.format("light_l3car cell $%02X, committed signature cell (%d,%d)", cl, cx, cy))
+            else
+              local gx = rd(0x0D10 + g) + 256 * rd(0x0D30 + g) + 8 - rd16(0xE2)
+              local gy = rd(0x0D00 + g) + 256 * rd(0x0D20 + g) + 8 - rd16(0xE8)
+              local ex, ey = want_d(gx - (16 * cx + 8)), want_d(gy - (16 * cy + 8))
+              if gdx ~= ex or gdy ~= ey then
+                gbad(string.format("rendered d (%d,%d), 4.5 item 2 says (%d,%d) (centre (%d,%d), cell (%d,%d), D = %d)", gdx, gdy, ex, ey, gx, gy, cx, cy, D))
+              end
+              gdisp.n = gdisp.n + 1
+              if gdx ~= 0 or gdy ~= 0 then gdisp.nz = gdisp.nz + 1; if lit then any_gd = true end end
+              if math.abs(gdx) == 16 or math.abs(gdy) == 16 then gdisp.clamp = gdisp.clamp + 1 end
+              gdisp.maxabs = math.max(gdisp.maxabs, math.abs(gdx), math.abs(gdy))
+            end
+          elseif sg[1] == 0 and cl ~= 0xFF then
+            gbad(string.format("class 0 (no light) but light_l3car cell $%02X (ram_map: $FF)", cl))
+          end
+          if lit then
+            if cl == 0xFF then gbad("has a committed light map but no lattice cell ($FF)"); gdx, gdy = 0, 0 end
+            local V = displace(lattice(gmaps[g], 6, n_amber), gdx, gdy)
+            for p = 0, 33 * 29 - 1 do if V[p] > amb[p] then amb[p] = V[p] end end
+          end
+        end
+        -- 3 + 4. every 8x8 tile word vs the LUT oracle: amber = max over guards of V_g, violet displaced by the glow's rendered d (4.5)
         local vlt = displace(lattice(vio, 2, n_violet), rdx, rdy)
         local LA, LV = lt.lut_amber, lt.lut_violet
         for ty = 0, 27 do for tx = 0, 31 do
@@ -456,6 +555,7 @@ hush.test("lighting: lantern light = guard sight (design/lighting.md rev 4)", fu
           if wa + wb + wc + wd > 0 then
             ew = LA[((wa * n_amber + wb) * n_amber + wc) * n_amber + wd + 1]
             smooth.amber = smooth.amber + 1
+            if any_gd then smooth.adisp = smooth.adisp + 1 end
           else
             wa, wb, wc, wd, want_kind = vlt[p], vlt[p + 1], vlt[p + 33], vlt[p + 34], 2
             if wa + wb + wc + wd == 0 then want_kind = 0 end
@@ -466,14 +566,10 @@ hush.test("lighting: lantern light = guard sight (design/lighting.md rev 4)", fu
           local ek, ea, eb, ec, ed = decode(ttab, ew)
           local gk, ga, gb, gc, gd = decode(ttab, w)
           if want_kind == 2 and ek and (ea ~= wa or eb ~= wb or ec ~= wc or ed ~= wd) then smooth.vsub = smooth.vsub + 1 end
+          if want_kind == 1 and ek and (ea ~= wa or eb ~= wb or ec ~= wc or ed ~= wd) then smooth.asub = smooth.asub + 1 end
           -- match up to H/V flip: same word, or the same kind and shown corners
           local ok = gk ~= nil and ek ~= nil and (w == ew or (gk == ek and ga == ea and gb == eb and gc == ec and gd == ed))
           local why = "LUT"
-          if ok and want_kind == 1 then        -- section 5: the cell-centre point (i odd, j odd) shows exactly Q(step) = step (N = 7)
-            local cen = (tx % 2 == 1) and ((ty % 2 == 1) and ga or gc) or ((ty % 2 == 1) and gb or gd)
-            local want = (tx % 2 == 1) and ((ty % 2 == 1) and wa or wc) or ((ty % 2 == 1) and wb or wd)
-            if cen ~= want then ok, why = false, "cell-centre level" end
-          end
           smooth.tiles = smooth.tiles + 1
           if not ok then
             smooth.bad = smooth.bad + 1
@@ -512,7 +608,12 @@ hush.test("lighting: lantern light = guard sight (design/lighting.md rev 4)", fu
       r.id, checks, smooth.bad, rmax, med or "-", p90 or "-", mx or "-", #ep, cu.frames, os.clock()))
   end
   hush.log("light_done max wait per room (frames, informational): " .. table.concat(waits.per, ", "))
-  hush.log("catch-up per room, stale episodes median/p90/max (frames): " .. table.concat(cu_rows, ", "))
+  hush.log("catch-up per room (per guard, signature -> that guard's light in VRAM), stale episodes median/p90/max (frames):")
+  for _, row in ipairs(cu_rows) do hush.log("  CU " .. row) end
+  hush.log(string.format("tracker: %d Hush_LightPub entries, %d tile-state snapshots, %d publications, %d retires, %d direct VRAM = tiles; self-check %d light_done frames, %d slot mismatches",
+    TR.n_entry, TR.n_ts, TR.n_pub, TR.n_ret, TR.n_sh, trk.checks, trk.bad))
+  hush.assert_gt(TR.n_pub, 100, "the SA-1 exec callbacks saw publications (tracker live)")
+  hush.assert_gt(TR.n_ret, 100, "the SA-1 exec callbacks saw retires (tracker live)")
   hush.assert_gt(checks, m.count * 4, "enough render-complete checks")
   hush.assert_gt(lit_cells, 100, "some light exists")
   hush.assert_gt(vram_checks, m.count, "VRAM compared")
@@ -520,19 +621,31 @@ hush.test("lighting: lantern light = guard sight (design/lighting.md rev 4)", fu
   hush.assert_gt(smooth.grad, 100, "tiles with a gradient (corners not all equal) were checked")
   hush.assert_gt(disp.nz, 20, "glow checks with a non-zero rendered displacement (4.5 exercised)")
   hush.assert_gt(smooth.vdisp, 100, "violet tiles checked under a non-zero displacement")
+  hush.assert_gt(gdisp.nz, 20, "guard checks with a non-zero rendered displacement (rev 5: guards displaced)")
+  hush.assert_gt(smooth.adisp, 100, "amber tiles checked while a lit guard had a non-zero displacement")
   hush.assert_gt(cu_total, 200, "stale episodes measured (catch-up exercised)")
-  local summary = string.format("%d checks (%d with ink), %d guard-cells vs rules, %d lit cells, %d VRAM compares; tiles: %d words (%d amber, %d violet, %d violet displaced, %d violet substitutes, %d gradient), %d wrong; glow d: %d checks, %d non-zero, %d at clamp, max |d| %d; light_done wait max %d frames (%s), mean %.1f; catch-up: %d episodes, every room within %d/%d/%d",
-    checks, ink_checks, cells, lit_cells, vram_checks, smooth.tiles, smooth.amber, smooth.violet, smooth.vdisp, smooth.vsub, smooth.grad, smooth.bad,
+  local summary = string.format("%d checks (%d with ink), %d guard-cells vs rules, %d lit cells, %d VRAM compares; tiles: %d words (%d amber, %d amber under guard d != 0, %d amber substitutes, %d violet, %d violet displaced, %d violet substitutes, %d gradient), %d wrong; guard d: %d checks, %d non-zero, %d at clamp, max |d| %d, %d wrong; glow d: %d checks, %d non-zero, %d at clamp, max |d| %d; light_done wait max %d frames (%s), mean %.1f; catch-up: %d episodes, every room within %d/%d/%d",
+    checks, ink_checks, cells, lit_cells, vram_checks, smooth.tiles, smooth.amber, smooth.adisp, smooth.asub, smooth.violet, smooth.vdisp, smooth.vsub, smooth.grad, smooth.bad,
+    gdisp.n, gdisp.nz, gdisp.clamp, gdisp.maxabs, gdisp.bad,
     disp.n, disp.nz, disp.clamp, disp.maxabs, waits.max, waits.maxroom, waits.sum / math.max(1, waits.n), cu_total, CU_MED, CU_P90, CU_MAX)
+  hush.log("SUMMARY: " .. summary)
+  local fails = {}
   if smooth.bad > 0 then
     for _, s in ipairs(smooth.msgs) do hush.log("SMOOTH: " .. s) end
-    hush.fail(string.format("%d of %d tile words differ from the section 5 oracle (amber rev 2 lattice / violet 4.5 displaced lattice via the LUTs); first: %s",
-      smooth.bad, smooth.tiles, smooth.msgs[1]))
-    return
+    fails[#fails + 1] = string.format("%d of %d tile words differ from the section 5 oracle (amber max over guards of V_g / violet V_v via the LUTs); first: %s",
+      smooth.bad, smooth.tiles, smooth.msgs[1])
+  end
+  if gdisp.bad > 0 then
+    for _, s in ipairs(gdisp.msgs) do hush.log("GUARD_D: " .. s) end
+    fails[#fails + 1] = string.format("%d guard carrier checks break 4.5 item 2 / ram_map light_l3car; first: %s", gdisp.bad, gdisp.msgs[1])
+  end
+  if trk.bad > 0 then
+    for _, s in ipairs(trk.msgs) do hush.log("TRACKER: " .. s) end
+    fails[#fails + 1] = string.format("per-guard VRAM tracker disagrees with the committed state on %d slot-checks of light_done frames; first: %s", trk.bad, trk.msgs[1])
   end
   if #cu_bad > 0 then
-    hush.fail(string.format("catch-up (lighting.md section 5): %d room(s) over the limits: %s", #cu_bad, table.concat(cu_bad, "; ")))
-    return
+    fails[#fails + 1] = string.format("catch-up (lighting.md section 5): %d room(s) over the limits: %s", #cu_bad, table.concat(cu_bad, "; "))
   end
+  if #fails > 0 then hush.fail(table.concat(fails, " || ")); return end
   hush.pass(summary)
 end)
