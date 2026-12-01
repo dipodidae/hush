@@ -35,6 +35,8 @@ below you covers your feet, and you stand in front of the wall above you.
 | Alerted: the guard turns amber, his lantern lights everything around him, the lost cells flash | The heist room: the guards' light fills the lanes; an Ink Pot cloud eats the light and makes alerted guards lose you |
 | ![A guard's lantern cone spreads down the room toward a doorway](docs/screenshots/light_cone.png) | ![Four guards light their lanes in a lit room](docs/screenshots/light_lanes.png) |
 | r16: one cone, cut by the walls: exactly what he can see | r14: every lantern lights its own lane; guards stand behind the wall below them; walk the dark between them |
+| ![A walking guard's light, glued to him between cells](docs/screenshots/light_glued_a.png) | ![The same guard 19 frames later; the light slid with him](docs/screenshots/light_glued_b.png) |
+| r16: the light follows the guard pixel by pixel, not cell by cell... | ...19 frames later: same guard, same light, slid with him (SA-1 renders every light every frame) |
 
 Screenshots show only HUSH's own placeholder art (`make leakcheck`: 0 vanilla
 tiles or palettes).
@@ -64,8 +66,9 @@ always matches the source. CI never sees the ROM.
      (pick the ROM, pick `hush.bps`, *Apply patch*).
    - Or the command line, with [Floating IPS](https://github.com/Alcaro/Flips):
      `flips --apply hush.bps alttp.sfc hush.sfc`
-4. Open `hush.sfc` in an SNES emulator (MesenCE, bsnes, snes9x) or on a
-   flash cart.
+4. Open `hush.sfc` in an SA-1 capable SNES emulator (MesenCE, bsnes, snes9x) or on a
+   flash cart with SA-1 support (e.g. FXPAK Pro). HUSH is an SA-1 cartridge: the
+   coprocessor renders the lantern light every frame.
 
 If the patcher reports a checksum mismatch, your ROM is not the right version
 or still has a header.
